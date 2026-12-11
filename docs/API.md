@@ -161,6 +161,24 @@ Writes the shop's logo and social links into its store's live theme.
 
 **Shopify's exemption:** theme writes also need an exemption Shopify grants each app. Until it is granted, the job ends with *"Shopify has not yet allowed this app to edit themes"* in the store's `last_error`, and is not retried.
 
+### `PUT /v1/stores/{store_ref}/app` → `200`
+
+Registers the store's own Shopify app (custom distribution) before it is
+installed, so the website's setup screen can do what the operator page does.
+
+```json
+{"shop": "name.myshopify.com", "name": "Janoubona - Shop", "client_id": "…", "secret": "…"}
+```
+
+- Sending it again for the same store replaces the app (a corrected secret).
+- `422` for the default app's client id; `409` for a client id another store
+  uses, or a Shopify store another website has connected.
+- The secret is stored encrypted and never returned.
+
+`GET /v1/tenant` also returns `app_setup`: the app URL, redirect URL, scopes
+and the connector's outbound IPs, i.e. what the app must be given in the Dev
+Dashboard.
+
 ### `PUT /v1/stores/{store_ref}/products/{product_ref}` → `202`
 
 ```json

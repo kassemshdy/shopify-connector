@@ -7,10 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Response, status
 from sqlalchemy import func, select
 
-from app.api.deps import CurrentTenant, DbSession, Http, ShopifySettings
+from app import shopify
+from app.api.deps import AppSettings, CurrentTenant, DbSession, Http, ShopifySettings
 from app.errors import Conflict
 from app.models import Job, Product, Store, SyncState, Tenant
 from app.schemas import (
+    AppSetupOut,
     BulkIn,
     ConnectIn,
     ConnectOut,
@@ -20,14 +22,17 @@ from app.schemas import (
     ProfileIn,
     Queued,
     SetupIn,
+    StoreAppIn,
+    StoreAppOut,
     StoreOut,
     SubdomainIn,
     TenantOut,
 )
+from app.services import apps as app_service
 from app.services import products as product_service
 from app.services import profile as profile_service
 from app.services import setup as setup_service
-from app.services.stores import StoreService, check_page_url, get_store
+from app.services.stores import CALLBACK_PATH, StoreService, check_page_url, get_store
 from app.services.sync import enqueue
 
 router = APIRouter(prefix="/v1", tags=["v1"])
@@ -81,9 +86,16 @@ def product_out(product: Product) -> ProductOut:
 
 
 @router.get("/tenant", response_model=TenantOut)
-def tenant_info(tenant: CurrentTenant) -> TenantOut:
+def tenant_info(tenant: CurrentTenant, settings: AppSettings) -> TenantOut:
     """Your own settings, needed before any store exists."""
+    base = settings.public_base_url.rstrip("/")
     return TenantOut(
+        app_setup=AppSetupOut(
+            app_url=base + "/",
+            redirect_url=base + CALLBACK_PATH,
+            scopes=settings.shopify_scopes,
+            outbound_ips=settings.outbound_ip_list(),
+        ),
         slug=tenant.slug,
         name=tenant.name,
         signup_url=tenant.signup_url,
@@ -92,6 +104,27 @@ def tenant_info(tenant: CurrentTenant) -> TenantOut:
             tenant.subdomain_base and tenant.cloudflare_zone_id and tenant.cloudflare_token_enc
         ),
     )
+
+
+@router.put("/stores/{store_ref}/app", response_model=StoreAppOut)
+def put_store_app(
+    store_ref: Ref, payload: StoreAppIn, tenant: CurrentTenant, db: DbSession,
+    settings: AppSettings,
+) -> StoreAppOut:
+    """Register the store's own Shopify app, before it is installed and connected.
+
+    Refused for a Shopify store another website has connected, so one website
+    cannot change which app serves another website's store.
+    """
+    shop = shopify.normalize_shop(payload.shop)
+    taken = db.scalars(select(Store).where(
+        Store.shop_domain == shop, Store.tenant_id != tenant.id
+    )).first()
+    if taken is not None:
+        raise Conflict("shop_taken", "This Shopify store is connected to another website.")
+    app = app_service.register(db, settings, shop=shop, client_id=payload.client_id,
+                               secret=payload.secret, name=payload.name)
+    return StoreAppOut(shop=app.shop_domain, name=app.name, client_id=app.client_id)
 
 
 @router.post("/stores/{store_ref}/connect", response_model=ConnectOut)

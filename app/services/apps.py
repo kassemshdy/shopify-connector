@@ -67,3 +67,36 @@ def add(db: Session, settings: Settings, *, shop: str, client_id: str, secret: s
     db.add(app)
     db.commit()
     return app
+
+
+def register(db: Session, settings: Settings, *, shop: str, client_id: str, secret: str,
+             name: str) -> ShopifyApp:
+    """Add or replace the app for one store, as a website's setup screen does.
+
+    Replacing is what a website needs when its staff paste a corrected secret;
+    the operator page still refuses duplicates so nothing is overwritten there
+    by mistake. The caller checks the store is the tenant's to set.
+    """
+    shop = shopify.normalize_shop(shop)
+    client_id, secret = client_id.strip(), secret.strip()
+    if not shopify.is_shop_domain(shop):
+        raise Invalid("bad_shop", "Expected a <name>.myshopify.com store address.")
+    if not client_id or not secret:
+        raise Invalid("bad_app", "Both the client id and the secret are needed.")
+    if client_id == settings.shopify_api_key:
+        raise Invalid("default_app", "This is the default app's client id. Use the client "
+                                     "id of the store's own app.")
+    other = db.scalars(select(ShopifyApp).where(
+        ShopifyApp.client_id == client_id, ShopifyApp.shop_domain != shop
+    )).first()
+    if other is not None:
+        raise Conflict("app_exists", "This client id is already registered for another store.")
+    app = db.scalars(select(ShopifyApp).where(ShopifyApp.shop_domain == shop)).first()
+    if app is None:
+        app = ShopifyApp(shop_domain=shop)
+        db.add(app)
+    app.client_id = client_id
+    app.secret_enc = encrypt(settings, secret)
+    app.name = name.strip()[:120]
+    db.commit()
+    return app
