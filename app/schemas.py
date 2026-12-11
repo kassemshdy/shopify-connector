@@ -40,12 +40,35 @@ class SubdomainIn(BaseModel):
     subdomain: str = Field(min_length=2, max_length=63)
 
 
+class AppSetupOut(BaseModel):
+    """What a store's own app must be given in the Dev Dashboard."""
+
+    app_url: str
+    redirect_url: str
+    scopes: str
+    outbound_ips: list[str]
+
+
 class TenantOut(BaseModel):
     slug: str
     name: str
     signup_url: str | None
     subdomain_base: str | None
     subdomains_available: bool
+    app_setup: AppSetupOut | None = None
+
+
+class StoreAppIn(BaseModel):
+    shop: str = Field(min_length=1, max_length=255)
+    name: str = Field(default="", max_length=120)
+    client_id: str = Field(min_length=1, max_length=120)
+    secret: str = Field(min_length=1, max_length=255)
+
+
+class StoreAppOut(BaseModel):
+    shop: str
+    name: str
+    client_id: str
 
 
 class StoreOut(BaseModel):

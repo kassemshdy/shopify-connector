@@ -346,5 +346,6 @@ def test_a_tenant_reads_its_own_settings(
 ) -> None:
     _, key, _ = make_tenant(db, settings, "alpha")
     info = client.get("/v1/tenant", headers=auth(key)).json()
+    assert info.pop("app_setup")["redirect_url"].endswith("/shopify/callback")
     assert info == {"slug": "alpha", "name": "Alpha", "signup_url": None,
                     "subdomain_base": "alpha.example", "subdomains_available": False}

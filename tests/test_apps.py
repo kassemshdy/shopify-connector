@@ -176,3 +176,59 @@ def test_the_operator_adds_and_removes_a_stores_app_without_showing_the_secret(
     op.post(f"/operator/apps/{app.id}/delete", data={"csrf": csrf(r)})
     db.expire_all()
     assert db.scalars(select(ShopifyApp)).first() is None
+
+
+def test_a_website_registers_its_stores_own_app_and_can_correct_it(
+    client: TestClient, db: Session, settings: Settings
+) -> None:
+    _, key, _ = make_tenant(db, settings, "site")
+    body = {"shop": SHOP, "name": "Own", "client_id": OWN_ID, "secret": "first-try"}
+    r = client.put("/v1/stores/shop-1/app", headers=auth(key), json=body)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"shop": SHOP, "name": "Own", "client_id": OWN_ID}
+    assert "first-try" not in r.text
+    # A corrected secret replaces the first, without a duplicate.
+    assert client.put("/v1/stores/shop-1/app", headers=auth(key),
+                      json={**body, "secret": OWN_SECRET}).status_code == 200
+    assert apps.secrets_for(db, settings, SHOP)[0] == OWN_SECRET
+    assert len(db.scalars(select(ShopifyApp)).all()) == 1
+    # The default app's id is refused, as on the operator page.
+    refused = client.put("/v1/stores/shop-1/app", headers=auth(key),
+                         json={**body, "client_id": settings.shopify_api_key})
+    assert refused.status_code == 422
+
+
+def test_a_website_cannot_set_the_app_of_another_websites_store(
+    client: TestClient, db: Session, settings: Settings, remote: FakeRemote
+) -> None:
+    _, alpha, _ = make_tenant(db, settings, "alpha")
+    _, beta, _ = make_tenant(db, settings, "beta")
+    _own_app(db, settings)
+    start = client.post("/v1/stores/shop-1/connect", headers=auth(alpha), json={
+        "shop": SHOP, "return_url": "https://alpha.tenant.test/admin"})
+    state = parse_qs(urlparse(start.json()["authorize_url"]).query)["state"][0]
+    done = client.get("/shopify/callback", follow_redirects=False, params=signed(
+        {"code": "abc", "shop": SHOP, "state": state, "timestamp": "1"}, OWN_SECRET))
+    assert done.headers["location"].endswith("shopify=connected")
+    r = client.put("/v1/stores/other/app", headers=auth(beta), json={
+        "shop": SHOP, "client_id": "evil-id", "secret": "evil"})
+    assert r.status_code == 409
+    assert apps.secrets_for(db, settings, SHOP)[0] == OWN_SECRET
+
+
+def test_the_tenant_reads_what_a_stores_app_must_be_given(
+    client: TestClient, db: Session, settings: Settings
+) -> None:
+    from app.api.deps import get_settings
+
+    _, key, _ = make_tenant(db, settings, "site")
+    client.app.dependency_overrides[get_settings] = lambda: settings.model_copy(
+        update={"outbound_ips": "203.0.113.1, 203.0.113.2"})
+    try:
+        setup = client.get("/v1/tenant", headers=auth(key)).json()["app_setup"]
+    finally:
+        client.app.dependency_overrides.pop(get_settings, None)
+    assert setup["redirect_url"].endswith("/shopify/callback")
+    assert setup["app_url"].endswith("/")
+    assert "write_products" in setup["scopes"]
+    assert setup["outbound_ips"] == ["203.0.113.1", "203.0.113.2"]

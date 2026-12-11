@@ -44,6 +44,11 @@ class Settings(BaseSettings):
         "write_draft_orders,read_fulfillments,unauthenticated_read_product_listings"
     )
 
+    # This service's static outbound IPs (Railway), comma-separated: what each
+    # store's own app must allow under its IP restrictions. Shown to websites so
+    # their setup screen can say what to paste.
+    outbound_ips: str = ""
+
     # JSON list of websites to create or update at startup (app/bootstrap.py).
     # Remove once applied: it carries tenant keys in plaintext.
     bootstrap_tenants: str | None = None
@@ -64,6 +69,9 @@ class Settings(BaseSettings):
     @property
     def shopify_enabled(self) -> bool:
         return bool(self.shopify_api_key and self.shopify_api_secret and self.encryption_key)
+
+    def outbound_ip_list(self) -> list[str]:
+        return [ip.strip() for ip in self.outbound_ips.split(",") if ip.strip()]
 
     def shopify_secrets(self) -> list[str]:
         """Every app secret Shopify may sign with: the current app's first."""
