@@ -110,3 +110,27 @@ def test_the_earlier_apps_webhooks_are_still_accepted_while_stores_move(
     assert _hook(client, "shop/update", "old-app-secret").status_code == 401
     assert _hook(two_apps, "shop/update", "old-app-secret").status_code == 200
     assert _hook(two_apps, "shop/update", "nobody").status_code == 401
+
+
+def test_opening_the_app_gives_a_linked_store_with_a_non_expiring_token_an_expiring_one(
+    client: TestClient, db: Session, settings: Settings, remote: FakeRemote
+) -> None:
+    from app.crypto import decrypt
+
+    client.get("/", params=launch(session_token()))  # older app: no expiry in the answer
+    _, key, _ = make_tenant(db, settings, "site")
+    client.post("/v1/stores/shop-1/connect", headers=auth(key), json={
+        "shop": SHOP, "return_url": "https://site.tenant.test/admin/shopify"})
+    store = db.scalars(select(Store)).one()
+    assert store.refresh_token_enc is None
+
+    remote.token_answer = {"access_token": "shpat_new", "scope": "x", "expires_in": 3600,
+                           "refresh_token": "shprt_new", "refresh_token_expires_in": 7776000}
+    page = client.get("/", params=launch(session_token()))
+    assert "Connected to Site" in page.text
+    assert exchanges(remote)[-1]["expiring"] == "1"
+    db.expire_all()
+    store = db.scalars(select(Store)).one()
+    assert store.status is StoreStatus.CONNECTED
+    assert store.refresh_token_enc and decrypt(settings, store.refresh_token_enc) == "shprt_new"
+    assert store.access_token_enc and decrypt(settings, store.access_token_enc) == "shpat_new"

@@ -69,6 +69,24 @@ def get_store(db: Session, tenant: Tenant, ref: str) -> Store:
     return store
 
 
+def set_token(holder: Store | Installation, settings: Settings, grant: shopify.Grant) -> None:
+    holder.access_token_enc = encrypt(settings, grant.access_token)
+    holder.access_token_expires_at = grant.expires_at
+    holder.refresh_token_enc = encrypt(settings, grant.refresh_token) if grant.refresh_token \
+        else None
+    holder.refresh_token_expires_at = grant.refresh_expires_at
+    if grant.scopes:
+        holder.scopes = grant.scopes
+
+
+def copy_token(source: Installation, store: Store) -> None:
+    store.access_token_enc = source.access_token_enc
+    store.access_token_expires_at = source.access_token_expires_at
+    store.refresh_token_enc = source.refresh_token_enc
+    store.refresh_token_expires_at = source.refresh_token_expires_at
+    store.scopes = source.scopes
+
+
 class StoreService:
     def __init__(self, db: Session, settings: Settings, http: httpx.Client) -> None:
         self.db = db
@@ -163,7 +181,7 @@ class StoreService:
     def install_from_launch(self, shop: str, session_token: str) -> Installation:
         """Keep the token of a store that installed the app from Shopify (token exchange)."""
         creds = self._creds(shop)
-        token, scopes = shopify.token_exchange(
+        grant = shopify.token_exchange(
             self.http, shop,
             api_key=creds.client_id,
             api_secret=creds.secret,
@@ -175,14 +193,12 @@ class StoreService:
         if installed is None:
             installed = Installation(shop_domain=shop)
             self.db.add(installed)
-        installed.access_token_enc = encrypt(self.settings, token)
-        installed.scopes = scopes
+        set_token(installed, self.settings, grant)
         installed.claimed_at = None
         store = self.db.scalars(select(Store).where(Store.shop_domain == shop)).first()
         if store is not None:
             # A store a website already linked, reinstalled: it is live again.
-            store.access_token_enc = installed.access_token_enc
-            store.scopes = scopes
+            copy_token(installed, store)
             store.status = StoreStatus.CONNECTED
             store.last_error = None
             installed.claimed_at = datetime.now(UTC)
@@ -200,8 +216,7 @@ class StoreService:
         if taken is not None:
             return with_status(return_url, "shop_taken")
         store.shop_domain = installed.shop_domain
-        store.access_token_enc = installed.access_token_enc
-        store.scopes = installed.scopes
+        copy_token(installed, store)
         store.status = StoreStatus.CONNECTED
         store.connected_at = datetime.now(UTC)
         store.last_error = None
@@ -258,7 +273,7 @@ class StoreService:
         if taken is not None:
             return with_status(return_url, "shop_taken")
 
-        token, scopes = shopify.exchange_code(
+        grant = shopify.exchange_code(
             self.http,
             shop,
             api_key=creds.client_id,
@@ -268,8 +283,7 @@ class StoreService:
         if store.shop_domain and store.shop_domain != shop:
             store.primary_domain = None
         store.shop_domain = shop
-        store.access_token_enc = encrypt(self.settings, token)
-        store.scopes = scopes
+        set_token(store, self.settings, grant)
         store.status = StoreStatus.CONNECTED
         store.connected_at = datetime.now(UTC)
         store.last_error = None
@@ -358,6 +372,7 @@ class StoreService:
         if topic == "app/uninstalled":
             store.status = StoreStatus.UNINSTALLED
             store.access_token_enc = None
+            store.refresh_token_enc = None
             events.emit(self.db, tenant.id, "store.updated", events.store_payload(store))
             for product in self.db.scalars(select(Product).where(Product.store_id == store.id)):
                 events.emit(self.db, tenant.id, "product.synced", events.product_payload(product))

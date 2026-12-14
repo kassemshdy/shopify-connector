@@ -8,6 +8,8 @@ import hmac
 import re
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -59,17 +61,63 @@ def verify_webhook_hmac(body: bytes, header: str | None, secret: str) -> bool:
     return hmac.compare_digest(digest, header)
 
 
+@dataclass(frozen=True)
+class Grant:
+    """An offline access token as Shopify issued it.
+
+    Apps created from December 2026 on may only use expiring offline tokens
+    (1 hour, renewed with a 90-day refresh token); requesting them costs older
+    apps nothing, so every grant asks for one. ``expires_at`` is None for a
+    token Shopify issued without expiry.
+    """
+
+    access_token: str
+    scopes: str
+    expires_at: datetime | None = None
+    refresh_token: str | None = None
+    refresh_expires_at: datetime | None = None
+
+
+def _grant(data: dict[str, Any]) -> Grant:
+    now = datetime.now(UTC)
+
+    def after(key: str) -> datetime | None:
+        seconds = data.get(key)
+        return now + timedelta(seconds=int(seconds)) if seconds else None
+
+    refresh = data.get("refresh_token")
+    return Grant(
+        access_token=str(data["access_token"]),
+        scopes=str(data.get("scope", "")),
+        expires_at=after("expires_in"),
+        refresh_token=str(refresh) if refresh else None,
+        refresh_expires_at=after("refresh_token_expires_in"),
+    )
+
+
+def _token_request(http: httpx.Client, shop: str, body: dict[str, str], what: str) -> Grant:
+    response = http.post(f"https://{shop}/admin/oauth/access_token", json=body)
+    if response.status_code != 200:
+        raise ShopifyError(f"{what} failed ({response.status_code})")
+    return _grant(response.json())
+
+
 def exchange_code(
     http: httpx.Client, shop: str, *, api_key: str, api_secret: str, code: str
-) -> tuple[str, str]:
-    response = http.post(
-        f"https://{shop}/admin/oauth/access_token",
-        json={"client_id": api_key, "client_secret": api_secret, "code": code},
-    )
-    if response.status_code != 200:
-        raise ShopifyError(f"token exchange failed ({response.status_code})")
-    data = response.json()
-    return str(data["access_token"]), str(data.get("scope", ""))
+) -> Grant:
+    return _token_request(http, shop, {
+        "client_id": api_key, "client_secret": api_secret, "code": code, "expiring": "1",
+    }, "token exchange")
+
+
+def refresh_token(
+    http: httpx.Client, shop: str, *, api_key: str, api_secret: str, refresh: str
+) -> Grant:
+    """A new access token and a new refresh token; the old refresh token retires."""
+    return _token_request(http, shop, {
+        "client_id": api_key, "client_secret": api_secret,
+        "grant_type": "refresh_token", "refresh_token": refresh,
+    }, "token refresh")
 
 
 def verify_session_token(token: str, api_key: str, secrets: list[str]) -> str | None:
@@ -89,23 +137,17 @@ def verify_session_token(token: str, api_key: str, secrets: list[str]) -> str | 
 
 def token_exchange(
     http: httpx.Client, shop: str, *, api_key: str, api_secret: str, session_token: str
-) -> tuple[str, str]:
+) -> Grant:
     """Swap a session token for the store's offline access token (managed install)."""
-    response = http.post(
-        f"https://{shop}/admin/oauth/access_token",
-        json={
-            "client_id": api_key,
-            "client_secret": api_secret,
-            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
-            "subject_token": session_token,
-            "subject_token_type": "urn:ietf:params:oauth:token-type:id_token",
-            "requested_token_type": "urn:shopify:params:oauth:token-type:offline-access-token",
-        },
-    )
-    if response.status_code != 200:
-        raise ShopifyError(f"token exchange failed ({response.status_code})")
-    data = response.json()
-    return str(data["access_token"]), str(data.get("scope", ""))
+    return _token_request(http, shop, {
+        "client_id": api_key,
+        "client_secret": api_secret,
+        "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+        "subject_token": session_token,
+        "subject_token_type": "urn:ietf:params:oauth:token-type:id_token",
+        "requested_token_type": "urn:shopify:params:oauth:token-type:offline-access-token",
+        "expiring": "1",
+    }, "token exchange")
 
 
 def revoke_token(http: httpx.Client, shop: str, token: str) -> None:
@@ -113,6 +155,16 @@ def revoke_token(http: httpx.Client, shop: str, token: str) -> None:
         f"https://{shop}/admin/api_permissions/current.json",
         headers={"X-Shopify-Access-Token": token},
     )
+
+
+def _reason(response: httpx.Response) -> str:
+    """Shopify's own words for a refusal, short; never a token or a header."""
+    try:
+        errors = response.json().get("errors")
+    except ValueError:
+        return ""
+    text = errors if isinstance(errors, str) else ""
+    return f": {text[:200]}" if text else ""
 
 
 class ShopifyClient:
@@ -136,7 +188,7 @@ class ShopifyClient:
             if response.status_code == 401:
                 raise ShopifyError("the store's access token was refused")
             if response.status_code != 200:
-                raise ShopifyError(f"Shopify answered {response.status_code}")
+                raise ShopifyError(f"Shopify answered {response.status_code}{_reason(response)}")
             body: dict[str, Any] = response.json()
             errors = body.get("errors")
             if errors:
