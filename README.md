@@ -86,7 +86,7 @@ command runs `alembic upgrade head`.
 | `SECRET_KEY` | Signs the OAuth state. At least 32 random characters |
 | `ENCRYPTION_KEY` | A Fernet key. Never the same as `SECRET_KEY` |
 | `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET` | The shared Shopify app's credentials |
-| `SHOPIFY_API_VERSION` | Pinned, default `2025-07` |
+| `SHOPIFY_API_VERSION` | Pinned, default `2026-07` |
 | `APP_ENV=production` | Refuses to start with unsafe settings |
 | `APP_NAME` | The app's name on its pages, default `Halyoon Connect`; keep it the same as in the Shopify dashboard |
 | `OPERATOR_PASSWORD` | Turns on the operator page at `/operator` (16+ characters). Unset: the page is a 404 |
