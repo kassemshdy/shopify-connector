@@ -88,6 +88,8 @@ class StoreService:
             raise Invalid("bad_return_url", "return_url is not on this tenant's allow-list.")
         if page_url is not None:
             check_page_url(tenant, page_url)
+        if self.settings.require_store_app and not apps.has_own(self.db, shop):
+            raise Invalid("no_store_app", "Register this store's own app before connecting it.")
         now = datetime.now(UTC)
         state = jwt.encode(
             {

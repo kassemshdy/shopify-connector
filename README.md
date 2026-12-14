@@ -87,6 +87,8 @@ command runs `alembic upgrade head`.
 | `ENCRYPTION_KEY` | A Fernet key. Never the same as `SECRET_KEY` |
 | `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET` | The shared Shopify app's credentials |
 | `SHOPIFY_API_VERSION` | Pinned, default `2025-07` |
+| `REQUIRE_STORE_APP` | `true`: a store connects only through its own app (operator page or `PUT /v1/stores/{ref}/app`); no fallback to the default app. Default `false` |
+| `OUTBOUND_IPS` | Static outbound IPs, comma-separated, shown to websites for each store app's IP allowlist |
 | `APP_ENV=production` | Refuses to start with unsafe settings |
 | `APP_NAME` | The app's name on its pages, default `Halyoon Connect`; keep it the same as in the Shopify dashboard |
 | `OPERATOR_PASSWORD` | Turns on the operator page at `/operator` (16+ characters). Unset: the page is a 404 |
