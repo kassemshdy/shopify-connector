@@ -232,3 +232,27 @@ def test_the_tenant_reads_what_a_stores_app_must_be_given(
     assert setup["app_url"].endswith("/")
     assert "write_products" in setup["scopes"]
     assert setup["outbound_ips"] == ["203.0.113.1", "203.0.113.2"]
+
+
+def test_with_require_store_app_a_store_without_its_own_app_is_refused(
+    client: TestClient, db: Session, settings: Settings
+) -> None:
+    from app.api.deps import get_settings
+
+    _, key, _ = make_tenant(db, settings, "site")
+    strict = settings.model_copy(update={"require_store_app": True})
+    client.app.dependency_overrides[get_settings] = lambda: strict
+    try:
+        refused = client.post("/v1/stores/shop-1/connect", headers=auth(key), json={
+            "shop": "other.myshopify.com", "return_url": "https://site.tenant.test/admin"})
+        assert refused.status_code == 422
+        assert refused.json()["error"]["code"] == "no_store_app"
+        assert db.scalars(select(Store)).first() is None
+
+        _own_app(db, strict)
+        ok = client.post("/v1/stores/shop-1/connect", headers=auth(key), json={
+            "shop": SHOP, "return_url": "https://site.tenant.test/admin"})
+        assert ok.status_code == 200, ok.text
+        assert parse_qs(urlparse(ok.json()["authorize_url"]).query)["client_id"] == [OWN_ID]
+    finally:
+        client.app.dependency_overrides.pop(get_settings, None)

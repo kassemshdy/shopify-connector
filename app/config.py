@@ -44,6 +44,12 @@ class Settings(BaseSettings):
         "write_draft_orders,read_fulfillments,unauthenticated_read_product_listings"
     )
 
+    # Refuse to connect a store that has no app of its own registered, instead
+    # of falling back to the default app (SHOPIFY_API_KEY). On for Janoubona,
+    # where every store has its own app and the default one cannot be
+    # installed: falling back only showed Shopify's "under review" screen.
+    require_store_app: bool = False
+
     # This service's static outbound IPs (Railway), comma-separated: what each
     # store's own app must allow under its IP restrictions. Shown to websites so
     # their setup screen can say what to paste.

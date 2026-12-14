@@ -38,6 +38,11 @@ def for_shop(db: Session, settings: Settings, shop: str) -> Credentials | None:
     return None
 
 
+def has_own(db: Session, shop: str) -> bool:
+    return db.scalars(select(ShopifyApp.id).where(ShopifyApp.shop_domain == shop)).first() \
+        is not None
+
+
 def secrets_for(db: Session, settings: Settings, shop: str) -> list[str]:
     """Every secret Shopify may sign this store's requests with: its own app first."""
     own = db.scalars(select(ShopifyApp).where(ShopifyApp.shop_domain == shop)).first()
