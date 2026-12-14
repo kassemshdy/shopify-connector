@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     # The one Shopify app every tenant shares.
     shopify_api_key: str | None = None
     shopify_api_secret: str | None = None
-    shopify_api_version: str = "2025-07"
+    shopify_api_version: str = "2026-07"
     # Secrets of other apps whose installs this connector still serves (e.g. the
     # earlier custom app while stores move to the public one), comma-separated.
     # Only used to verify what Shopify sends; tokens are per store.
