@@ -64,6 +64,9 @@ class FakeRemote:
         self.requests: list[httpx.Request] = []
         self.currency = "USD"
         self.tenant_status = 200
+        # What Shopify's token endpoint answers; tests set expiring tokens here.
+        self.token_answer: dict[str, object] = {"access_token": "shpat_plain", "scope": "x"}
+        self.graphql_status = 200
 
     def gql(self, word: str) -> list[dict[str, object]]:
         return [
@@ -78,13 +81,16 @@ class FakeRemote:
         if host.endswith(".tenant.test"):
             return httpx.Response(self.tenant_status)
         if path == "/admin/oauth/access_token":
-            return httpx.Response(200, json={"access_token": "shpat_plain", "scope": "x"})
+            return httpx.Response(200, json=self.token_answer)
         if path == "/admin/api_permissions/current.json":
             return httpx.Response(200, json={})
         if host == "api.cloudflare.com":
             if request.method == "POST":
                 return httpx.Response(200, json={"success": True, "result": {"id": "rec1"}})
             return httpx.Response(200, json={"success": True})
+        if self.graphql_status != 200:
+            return httpx.Response(self.graphql_status, json={"errors": "[API] Non-expiring access "
+                                  "tokens are no longer accepted for the Admin API."})
         query = json.loads(request.content)["query"]
         if "shop {" in query:
             return httpx.Response(200, json={"data": {"shop": {

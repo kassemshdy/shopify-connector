@@ -94,6 +94,11 @@ class Store(Base, Timestamps):
     # One Shopify store belongs to one tenant's shop at a time.
     shop_domain: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
     access_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Expiring offline tokens (required for apps created from Dec 2026): the
+    # access token lasts an hour and is renewed with the refresh token.
+    access_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refresh_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    refresh_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     scopes: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     status: Mapped[StoreStatus] = mapped_column(
         _enum(StoreStatus, "store_status"), nullable=False, default=StoreStatus.PENDING
@@ -196,6 +201,11 @@ class Installation(Base, Timestamps):
     id: Mapped[uuid.UUID] = uuid_pk()
     shop_domain: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     access_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Expiring offline tokens (required for apps created from Dec 2026): the
+    # access token lasts an hour and is renewed with the refresh token.
+    access_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refresh_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    refresh_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     scopes: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

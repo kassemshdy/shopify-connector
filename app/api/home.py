@@ -100,9 +100,12 @@ def home(request: Request, db: DbSession, settings: AppSettings, http: Http) -> 
     creds = apps.for_shop(db, settings, shop)
     app_key = creds.client_id if creds else None
     store = db.scalars(select(Store).where(Store.shop_domain == shop)).first()
-    if store is None or store.status is not StoreStatus.CONNECTED:
-        # Installed from Shopify (managed install): keep the store's token now,
-        # from the session token Shopify passes, so no grant screen is needed.
+    # Installed from Shopify (managed install): keep the store's token now, from
+    # the session token Shopify passes, so no grant screen is needed. A linked
+    # store whose token does not expire gets an expiring one the same way, which
+    # Shopify requires of apps created from December 2026.
+    if store is None or store.status is not StoreStatus.CONNECTED \
+            or store.refresh_token_enc is None:
         session_token = params.get("id_token", "")
         if (
             session_token

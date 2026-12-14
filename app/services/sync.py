@@ -18,12 +18,13 @@ from typing import Any
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, object_session, sessionmaker
 
+from app import shopify
 from app.config import Settings
 from app.crypto import decrypt
 from app.models import Job, Product, Store, SyncState
-from app.services import events, profile, setup
+from app.services import apps, events, profile, setup
 from app.shopify import ShopifyClient, ShopifyError, raise_user_errors
 
 logger = logging.getLogger(__name__)
@@ -67,8 +68,44 @@ class SkipProduct(Exception):
     pass
 
 
+#: Renew an expiring access token this long before Shopify would refuse it.
+REFRESH_MARGIN = timedelta(minutes=5)
+
+
+def _refresh_if_due(store: Store, settings: Settings, http: httpx.Client) -> None:
+    """Renew the store's expiring access token, and keep the new pair at once.
+
+    Shopify retires the old refresh token as soon as the new one is used, so
+    the new pair is committed immediately rather than with the caller's work.
+    """
+    expires = store.access_token_expires_at
+    if expires is None or expires - REFRESH_MARGIN > datetime.now(UTC):
+        return
+    if not store.refresh_token_enc or not store.shop_domain:
+        raise ShopifyError("the store's access token expired; reconnect it")
+    db = object_session(store)
+    creds = apps.for_shop(db, settings, store.shop_domain) if db is not None else None
+    if creds is None:
+        raise ShopifyError("no app is configured for this store")
+    try:
+        grant = shopify.refresh_token(
+            http, store.shop_domain, api_key=creds.client_id, api_secret=creds.secret,
+            refresh=decrypt(settings, store.refresh_token_enc),
+        )
+    except ShopifyError:
+        logger.warning("Token refresh failed", extra={"store_id": str(store.id)})
+        raise
+    from app.services.stores import set_token
+
+    set_token(store, settings, grant)
+    if db is not None:
+        db.commit()
+    logger.info("Access token renewed", extra={"store_id": str(store.id)})
+
+
 def client_for(store: Store, settings: Settings, http: httpx.Client) -> ShopifyClient:
     assert store.shop_domain and store.access_token_enc
+    _refresh_if_due(store, settings, http)
     token = decrypt(settings, store.access_token_enc)
     return ShopifyClient(http, store.shop_domain, token, settings.shopify_api_version)
 
@@ -275,6 +312,9 @@ def drain_once(
                 if job is None:
                     continue
                 message = str(exc)[:2000] if isinstance(exc, ShopifyError) else type(exc).__name__
+                logger.warning("Job failed", extra={
+                    "job_id": str(job_id), "kind": job.kind, "store_id": str(job.store_id),
+                    "reason": message[:300]})
                 job.attempts += 1
                 job.last_error = message
                 store = db.get(Store, job.store_id)
