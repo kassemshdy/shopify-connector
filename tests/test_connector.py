@@ -6,17 +6,18 @@ import base64
 import hashlib
 import hmac
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.crypto import decrypt, encrypt
 from app.db import SessionLocal
-from app.models import Product, Store, StoreStatus, SyncState, WebhookDelivery
+from app.models import Job, Product, Store, StoreStatus, SyncState, WebhookDelivery
 from app.security import verify
 from app.services import events, sync
 from tests.conftest import SECRET, FakeRemote, auth, connect, make_tenant
@@ -234,6 +235,27 @@ def test_a_failing_push_is_retried_with_the_error_kept(
     db.expire_all()
     store = db.scalars(select(Store)).one()
     assert store.last_error == "the store's access token was refused"
+
+
+def test_a_job_that_succeeds_clears_the_stores_last_error(
+    client: TestClient, db: Session, settings: Settings, http: httpx.Client, remote: FakeRemote
+) -> None:
+    _, key, _ = make_tenant(db, settings, "alpha")
+    connect(client, key, "alpha")
+    client.put("/v1/stores/shop-1/products/p1", headers=auth(key), json=PRODUCT)
+    remote.graphql_status = 402  # billing blocked
+    assert drain(settings, http) == 0
+    db.expire_all()
+    assert "402" in (db.scalars(select(Store)).one().last_error or "")
+
+    remote.graphql_status = 200  # billing cleared; the retry is due
+    db.execute(update(Job).values(next_attempt_at=datetime.now(UTC)))
+    db.commit()
+    assert drain(settings, http) == 1
+    db.expire_all()
+    assert db.scalars(select(Store)).one().last_error is None
+    assert client.get("/v1/stores/shop-1", headers=auth(key)).json()["last_error"] is None
+    assert "store.updated" in [d.event for d in deliveries(db)]
 
 
 # --- Shopify webhooks ----------------------------------------------------------------
