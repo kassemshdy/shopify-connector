@@ -330,6 +330,13 @@ def drain_once(
                 continue
             job.done_at = datetime.now(UTC)
             job.last_error = None
+            # The store answered: a problem recorded by an earlier job (a 402
+            # while its billing was blocked) is over, and a website showing it
+            # would keep reporting a fault that has gone.
+            store = db.get(Store, job.store_id)
+            if store is not None and store.last_error is not None:
+                store.last_error = None
+                events.emit(db, store.tenant_id, "store.updated", events.store_payload(store))
             db.commit()
             finished += 1
     return finished
